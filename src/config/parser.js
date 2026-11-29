@@ -5,6 +5,7 @@
 
 import { CROSSFEED_START, CROSSFEED_V2_START, CROSSFEED_END, normalizeCrossfeed } from '../dsp/crossfeed.js';
 import { GENERATED_COMMENT_RE } from './serializer.js';
+import { readBalanceBlock } from '../dsp/balance.js';
 
 const FILTER_TYPES = [
   'PK', 'Modal', 'PEQ',
@@ -30,6 +31,7 @@ export function parseConfig(text) {
     stage: 'post-mix',
     preamp: 0,
     crossfeed: normalizeCrossfeed(),
+    balance: 0,
     filters: [],
     graphicEQ: null,
     convolution: null,
@@ -68,6 +70,14 @@ export function parseConfig(text) {
         i = end;
         continue;
       }
+    }
+
+    // Balance is a dedicated output stage, not an editable routing entry.
+    const balance = readBalanceBlock(line, lines[i + 1]);
+    if (balance !== null) {
+      config.balance = balance;
+      config.rawLines.push(lines[++i]);
+      continue;
     }
 
     // Comments

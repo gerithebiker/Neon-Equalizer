@@ -25,6 +25,7 @@ import {
 import * as TargetLoader from './components/targetLoader.js';
 import { appBus, history, createRefresher, REFRESH } from './state/store.js';
 import * as Profiles from './state/profiles.js';
+import { normalizeBalance, formatBalance } from './dsp/balance.js';
 
 // ─── App State ───────────────────────────────────────────────
 let appState = {
@@ -49,6 +50,7 @@ let autoSnapshotTimer = null;
 let autoApplyTimer = null;
 let autoApplyInFlight = false;
 let autoApplyPending = false;
+let autoApplyForcePending = false;
 let latestUpdateRelease = null;
 let currentUpdaterState = null;
 let apoAudioDevices = [];
@@ -579,6 +581,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initCrossfeed();
   initGraphicEQ();
   initEQModeSelector();
+  initBalance();
   initQuickPresets();
   initEQSnapshotHistory();
   initAutoEQPanel();
@@ -3108,6 +3111,7 @@ function createEQSnapshot(mode, label = '') {
     createdAt: now.toISOString(),
     preamp: appState.config.preamp || 0,
     crossfeed: normalizeCrossfeed(appState.config.crossfeed),
+    balance: normalizeBalance(appState.config.balance),
     filters: isGraphic ? null : JSON.parse(JSON.stringify(appState.config.filters || [])),
     graphicEQ: isGraphic ? JSON.parse(JSON.stringify(graphicEQ?.getConfig?.() || appState.config.graphicEQ || null)) : null
   };
@@ -3189,6 +3193,7 @@ function applyEQSnapshot(mode, snapshot, options = {}) {
   const nextConfig = snapshotCurrentConfig();
   nextConfig.preamp = snapshot.preamp ?? nextConfig.preamp;
   if (snapshot.crossfeed) nextConfig.crossfeed = normalizeCrossfeed(snapshot.crossfeed);
+  nextConfig.balance = snapshot.balance ?? nextConfig.balance;
   if (mode === 'graphic') {
     nextConfig.graphicEQ = snapshot.graphicEQ ? JSON.parse(JSON.stringify(snapshot.graphicEQ)) : null;
   } else {
@@ -4324,30 +4329,58 @@ function renderDelays() {
   }
 }
 
+function renderBalance() {
+  const slider = document.getElementById('effect-balance');
+  const value = normalizeBalance(appState.config.balance);
+  slider.value = String(value);
+  const label = formatBalance(value);
+  slider.setAttribute('aria-valuetext', label);
+  document.getElementById('effect-balance-val').textContent = label;
+}
+
+function initBalance() {
+  const slider = document.getElementById('effect-balance');
+  const commit = value => {
+    const balance = normalizeBalance(value);
+    if (balance === normalizeBalance(appState.config.balance)) { renderBalance(); return; }
+    pushUndo();
+    appState.config.balance = balance;
+    renderBalance();
+    updateRawConfigEditor();
+    markDirty();
+    // Apply once on release/keyboard change, even in manual save mode.
+    if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; }
+    void autoApplyConfig(true);
+  };
+  slider.addEventListener('input', () => {
+    const label = formatBalance(slider.value);
+    slider.setAttribute('aria-valuetext', label);
+    document.getElementById('effect-balance-val').textContent = label;
+  });
+  slider.addEventListener('change', () => commit(slider.value));
+  document.getElementById('btn-reset-balance').addEventListener('click', () => commit(0));
+  renderBalance();
+}
+
 function initEffects() {
   const renderEffectDefaults = () => {
     const bass = document.getElementById('effect-bass');
     const treble = document.getElementById('effect-treble');
-    const balance = document.getElementById('effect-balance');
     const crossfeed = document.getElementById('effect-crossfeed-enabled');
     if (bass) bass.value = '0';
     if (treble) treble.value = '0';
-    if (balance) balance.value = '0';
     if (crossfeed) crossfeed.checked = false;
     document.getElementById('effect-bass-val').textContent = '0.0 dB';
     document.getElementById('effect-treble-val').textContent = '0.0 dB';
-    document.getElementById('effect-balance-val').textContent = 'Center';
   };
 
   const update = () => {
     const bass    = parseFloat(document.getElementById('effect-bass').value);
     const treble  = parseFloat(document.getElementById('effect-treble').value);
-    const balance = parseInt(document.getElementById('effect-balance').value);
     const xfeed   = document.getElementById('effect-crossfeed-enabled').checked;
 
     document.getElementById('effect-bass-val').textContent    = `${bass >= 0 ? '+' : ''}${bass.toFixed(1)} dB`;
     document.getElementById('effect-treble-val').textContent  = `${treble >= 0 ? '+' : ''}${treble.toFixed(1)} dB`;
-    document.getElementById('effect-balance-val').textContent = balance === 0 ? 'Center' : balance < 0 ? `L${Math.abs(balance)}` : `R${balance}`;
 
     appState.config.filters = appState.config.filters.filter(f => !f.isEffect);
     if (bass   !== 0) appState.config.filters.push({ isEffect:true, enabled:true, type:'LSC', frequency:105, gain:bass, q:0.71 });
@@ -4358,18 +4391,12 @@ function initEffects() {
       appState.config.copies.push({ isEffect:true, enabled:true, target:'L', expression:'L+0.2*R' });
       appState.config.copies.push({ isEffect:true, enabled:true, target:'R', expression:'R+0.2*L' });
     }
-    if (balance !== 0) {
-      const lG = balance > 0 ? (100-balance)/100 : 1;
-      const rG = balance < 0 ? (100+balance)/100 : 1;
-      appState.config.copies.push({ isEffect:true, enabled:true, target:'L', expression:`${lG}*L` });
-      appState.config.copies.push({ isEffect:true, enabled:true, target:'R', expression:`${rG}*R` });
-    }
 
     refreshUI();
     markDirty();
   };
 
-  ['effect-bass','effect-treble','effect-balance'].forEach(id => {
+  ['effect-bass','effect-treble'].forEach(id => {
     document.getElementById(id).addEventListener('input', update);
   });
   document.getElementById('effect-crossfeed-enabled').addEventListener('change', update);
@@ -4586,7 +4613,8 @@ function applyConfigObject(config, rawText = null) {
     filters: Array.isArray(config.filters) ? config.filters : [],
     graphicEQ: config.graphicEQ || null,
     vstPlugins: Array.isArray(config.vstPlugins) ? config.vstPlugins : [],
-    loudnessCorrection: config.loudnessCorrection || null
+    loudnessCorrection: config.loudnessCorrection || null,
+    balance: normalizeBalance(config.balance)
   };
 
   try {
@@ -4628,6 +4656,7 @@ function applyConfigObject(config, rawText = null) {
   });
 
   syncCrossfeedControls();
+  renderBalance();
   renderIncludes();
   renderCopyRoutes();
   renderDelays();
@@ -4830,6 +4859,7 @@ const REFRESHERS = {
     renderDelays();
   },
   [REFRESH.EFFECTS]: () => {
+    renderBalance();
     renderVSTPlugins();
     renderLoudnessCorrection();
   },
@@ -4901,11 +4931,12 @@ function scheduleAutoApply() {
   }, AUTO_APPLY_DELAY_MS);
 }
 
-async function autoApplyConfig() {
-  if (!getAutoSaveAPOEnabled()) return;
-  if (!appState.dirty || isApplyingConfig) return;
+async function autoApplyConfig(force = false) {
+  if (!force && !getAutoSaveAPOEnabled()) return;
+  if ((!force && !appState.dirty) || isApplyingConfig) return;
   if (autoApplyInFlight) {
     autoApplyPending = true;
+    autoApplyForcePending ||= force;
     return;
   }
 
@@ -4918,8 +4949,11 @@ async function autoApplyConfig() {
   } finally {
     autoApplyInFlight = false;
     if (autoApplyPending) {
+      const forcePending = autoApplyForcePending;
       autoApplyPending = false;
-      scheduleAutoApply();
+      autoApplyForcePending = false;
+      if (forcePending) void autoApplyConfig(true);
+      else scheduleAutoApply();
     }
   }
 }
