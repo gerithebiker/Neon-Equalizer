@@ -255,10 +255,13 @@ input, select, textarea, button { font-family: inherit; font-size: inherit; colo
   padding: 0 14px;
   gap: 14px;
   flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .topbar-left { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-.topbar-center { display: flex; align-items: center; gap: 10px; flex: 1; justify-content: center; }
+.topbar-center { display: flex; align-items: center; gap: 10px; flex: 1 0 max-content; justify-content: center; }
 .topbar-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-width: 0; }
+.topbar-right > * { flex-shrink: 0; }
 .topbar-divider { width: 1px; height: 20px; background: var(--bg-border); }
 .topbar-label { font-size: 9px; font-weight: 700; letter-spacing: 1.2px; color: var(--text-muted); text-transform: uppercase; }
 
