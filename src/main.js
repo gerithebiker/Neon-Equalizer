@@ -607,7 +607,9 @@ function getCurrentUiZoomScale() {
 }
 
 function getGraphHMax() {
-  return Math.max(GRAPH_H_MIN + 60, Math.floor(window.innerHeight / getCurrentUiZoomScale()) - 290);
+  const topbar = document.querySelector('.topbar');
+  const extraTopbarHeight = Math.max(0, (topbar?.offsetHeight || 50) - 50);
+  return Math.max(GRAPH_H_MIN + 60, Math.floor(window.innerHeight / getCurrentUiZoomScale()) - 290 - extraTopbarHeight);
 }
 
 function applyGraphHeight(container, h) {
@@ -630,6 +632,15 @@ function initGraphResize() {
     const clamped = applyGraphHeight(container, current);
     localStorage.setItem(GRAPH_H_KEY, clamped);
   }, { passive: true });
+
+  // The toolbar may wrap after device/status text or UI zoom changes.
+  const topbar = document.querySelector('.topbar');
+  if (topbar) {
+    new ResizeObserver(() => {
+      const current = container.offsetHeight;
+      if (current > getGraphHMax()) applyGraphHeight(container, current);
+    }).observe(topbar);
+  }
 
   let dragging = false;
   let startY = 0;
